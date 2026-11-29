@@ -1,0 +1,8 @@
+# Only for step 5 (LoRA fine-tuning) on a CUDA GPU.
+torch>=2.3
+transformers>=4.48   # Command R7B support
+peft>=0.12
+accelerate>=0.33
+bitsandbytes>=0.43   # for --load-4bit
+# To serve the fine-tuned adapter for evaluation:
+# vllm>=0.6
