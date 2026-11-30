@@ -2,8 +2,10 @@
 LocalSandbox runs commands directly on your machine and exists only for offline tests."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -27,15 +29,52 @@ class _Base:
 class LocalSandbox(_Base):
     """UNSAFE: model-written commands run on the host. Tests and oracle runs only."""
 
+    _bash: str | None = None
+    _bindir: str | None = None
+
+    @classmethod
+    def _init_once(cls):
+        """Resolve bash path and create python3 shim once per process."""
+        if cls._bash is not None:
+            return
+        cls._bash = shutil.which("bash") or "bash"
+        if sys.platform == "win32":
+            # Create a python3 wrapper if 'python3' is missing or broken (WindowsApps stub).
+            py3 = shutil.which("python3")
+            py3_ok = False
+            if py3:
+                try:
+                    py3_ok = subprocess.run([py3, "--version"], capture_output=True, timeout=5).returncode == 0
+                except Exception:
+                    pass
+            if not py3_ok:
+                py = shutil.which("python")
+                if py:
+                    bindir = tempfile.mkdtemp(prefix="tprobe-bin-")
+                    wrapper = Path(bindir) / "python3"
+                    wrapper.write_text(f'#!/bin/bash\nexec "{py}" "$@"\n')
+                    wrapper.chmod(0o755)
+                    cls._bindir = bindir
+
     def start(self):
+        self._init_once()
         return self
 
     def run(self, cmd: str, timeout: int = 30) -> dict:
         try:
-            r = subprocess.run(["bash", "-c", cmd], cwd=self.workdir, capture_output=True, text=True,
-                               timeout=timeout, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(self.workdir),
-                                                     "GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@example.com",
-                                                     "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@example.com"})
+            # On Linux, use a minimal env. On Windows, start from the system env
+            # (bash needs SYSTEMROOT, COMSPEC, etc.) and only override what we need.
+            if sys.platform == "win32":
+                env = dict(os.environ)
+            else:
+                env = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
+            env.update({"HOME": str(self.workdir),
+                        "GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@example.com",
+                        "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@example.com"})
+            if self._bindir:
+                env["PATH"] = self._bindir + os.pathsep + env.get("PATH", "")
+            r = subprocess.run([self._bash, "-c", cmd], cwd=self.workdir, capture_output=True, text=True,
+                               timeout=timeout, env=env)
             return {"exit_code": r.returncode, "output": (r.stdout + r.stderr), "timed_out": False}
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"") + (e.stderr or b"")
