@@ -42,25 +42,59 @@ if a.fewshot:
     fewshot = [r["messages"] for r in random.Random(a.seed).sample(read_jsonl(a.fewshot), a.k)]
 
 
+out = ROOT / "runs" / a.name
+out.mkdir(parents=True, exist_ok=True)
+results_path = out / "results.jsonl"
+
+# Resume: load already-completed task ids so we skip them on restart.
+done = {}
+if results_path.exists():
+    for line in results_path.read_text().splitlines():
+        if line.strip():
+            r = json.loads(line)
+            done[r["id"]] = r
+remaining = [t for t in tasks if t["id"] not in done]
+if done:
+    print(f"Resuming: {len(done)} done, {len(remaining)} remaining", flush=True)
+
+import threading
+_lock = threading.Lock()
+
+
 def one(t):
     try:
-        return run_episode(client, make_sandbox(a.backend, a.image), t, a.max_steps, a.cmd_timeout,
-                           temperature=a.temperature, fewshot=fewshot)
+        r = run_episode(client, make_sandbox(a.backend, a.image), t, a.max_steps, a.cmd_timeout,
+                        temperature=a.temperature, fewshot=fewshot)
     except Exception as e:
-        return {"id": t["id"], "family": t["family"], "split_group": t["split_group"], "passed": False,
-                "detail": "", "steps": 0, "invalid_actions": 0, "cmd_timeouts": 0, "nonzero_exits": 0,
-                "finished": False, "budget_exhausted": False, "messages": [], "infra_error": str(e)}
+        r = {"id": t["id"], "family": t["family"], "split_group": t["split_group"], "passed": False,
+             "detail": "", "steps": 0, "invalid_actions": 0, "cmd_timeouts": 0, "nonzero_exits": 0,
+             "finished": False, "budget_exhausted": False, "messages": [], "infra_error": str(e)}
+    with _lock:
+        done[r["id"]] = r
+        with open(results_path, "a") as f:
+            f.write(json.dumps(r) + "\n")
+        n = len(done)
+        if n % 10 == 0 or n == len(tasks):
+            _write_summary(list(done.values()))
+            print(f"  [{n}/{len(tasks)}] {sum(1 for v in done.values() if v['passed'])}/{n} passed", flush=True)
+    return r
+
+
+def _write_summary(results):
+    s = summarize(results)
+    s["infra_errors"] = sum(1 for r in results if r.get("infra_error"))
+    s["usage"], s["config"] = getattr(client, "usage", {}), vars(a)
+    dump(s, out / "summary.json")
 
 
 with ThreadPoolExecutor(a.workers) as ex:
-    results = list(ex.map(one, tasks))
-s = summarize(results)
-s["infra_errors"] = sum(1 for r in results if r.get("infra_error"))
-s["usage"], s["config"] = getattr(client, "usage", {}), vars(a)
-out = ROOT / "runs" / a.name
-out.mkdir(parents=True, exist_ok=True)
-(out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
-dump(s, out / "summary.json")
+    list(ex.map(one, remaining))
+
+all_results = [done[t["id"]] for t in tasks if t["id"] in done]
+# Rewrite results.jsonl in task order (appended order may differ).
+results_path.write_text("".join(json.dumps(r) + "\n" for r in all_results))
+_write_summary(all_results)
+s = json.loads((out / "summary.json").read_text())
 o = s["overall"]
 print(f"{a.name}: pass {o['pass_rate']:.1%} (95% CI {o['ci95'][0]:.1%}-{o['ci95'][1]:.1%}, n={o['n']}), "
       f"finished {o['finish_rate']:.0%}, ran out of budget {o['budget_exhausted_rate']:.0%}, "
