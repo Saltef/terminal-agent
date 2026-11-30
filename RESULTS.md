@@ -108,17 +108,37 @@ difficulty.
 - **Statistics:** Wilson 95% CIs for pass rates; paired bootstrap + exact
   McNemar test for A/B comparisons, computed by `scripts/05_compare.py`.
 
+## Interpretation and caveats
+
+The A/B result is statistically sound, but it mostly measures **harness-format learning**, not terminal skill:
+
+1. **Format dominates.** 80.8% of baseline actions were invalid (no parseable `{"tool": ...}` action). Few-shot
+   cut that to 55.2%. Six of nine families stayed at 0% in both arms. Most of the gain comes from the model
+   learning to speak the action protocol.
+2. **The unseen-family gain rests on one family.** All of it (+10 pp, 6 tasks fixed) comes from `rename_symbol`
+   (45% → 75%). `organize_files` and `sqlite_query` stayed at 0%. This is evidence of transfer, but thin.
+3. **Possible template copying.** `json_filter` went 0% → 73%. Check which families the 3 sampled demonstrations
+   came from (seed 0). If one was `json_filter`, that jump is close to copying a template.
+4. **One draw, one run.** Only one set of demonstrations and one temperature-0 run per arm. Repeat with 3–5
+   demonstration draws (different `--seed`) to measure how much the gain depends on which examples are picked.
+5. **Isolation.** This ran with `--backend local` on an ephemeral pod, not in Docker: there was no network
+   isolation and no resource limits per command.
+6. **Proxy, not Terminal-Bench.** These are short synthetic tasks. Absolute rates do not predict Terminal-Bench scores.
+7. **Time budget (fixed after this run).** The 600 s budget counted model generation time, which penalises
+   slower inference and longer few-shot prompts. `agent.py` now counts command time only and logs
+   `model_s` / `cmd_s` separately.
+
 ## Key takeaway
 
-Verified terminal-task data improves Command R7B as a terminal agent. The
-gain on **unseen** families (+10 pp, p=0.031) shows this is not template
-memorisation — the model generalises to task types it never trained on. This
-answers the probe's core question: **this kind of data is worth scaling.**
+Three verified teacher trajectories nearly triple Command R7B's pass rate (6.0% → 17.3%, McNemar p ≈ 1.5e-5,
+0 regressions). **Most of that gain is harness fluency**: invalid actions fall from 81% to 55%. That matters
+because the same failure (a model that cannot reliably use a given harness) is a plausible part of why Cohere's
+North Mini Code and Command A+ score near 0% on Terminal-Bench 4.1 under mini-swe-agent.
+What it suggests for data sourcing: trajectories across **several harness formats**, plus long-horizon terminal
+environments, not only more tasks in one format.
 
-The obvious next step is LoRA fine-tuning (Arm C) on a 24 GB GPU, which
-would use all 279 verified trajectories instead of 3, and might lift the
-families still stuck at 0% by teaching the model to consistently produce
-valid JSON actions.
+Next runs: (a) North Mini Code as student for arms A/B (see README), (b) 3–5 demonstration draws,
+(c) LoRA (arm C) on a 24 GB GPU, (d) Docker backend.
 
 ## Reproducing
 

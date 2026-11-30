@@ -15,6 +15,12 @@ data: **is this kind of data worth scaling, and does it generalise?**
 
 ## What's being tested
 
+**Second student: Cohere North Mini Code 1.0** (Jun 2026; 30B MoE, 3B active; Apache 2.0). This is Cohere's
+agentic coding model, trained for the OpenCode harness. Run arms A and B against it through the Cohere API or
+OpenRouter (see `.env.example`); LoRA on a 30B MoE does not fit a single consumer GPU, so arm C stays on R7B.
+Artificial Analysis reports it near 0% on Terminal-Bench 4.1 with mini-swe-agent; this probe's plain JSON-action
+harness is a cheap way to test whether harness format is part of that gap.
+
 **Student: Cohere Command R7B** (`CohereLabs/c4ai-command-r7b-12-2024`; Ollama `command-r7b`).
 It is Cohere's own open model, small enough for a laptop, and built for tool use.
 - License: CC-BY-NC 4.0, which is fine for personal research but not for commercial use. The Hugging Face weights are gated.
