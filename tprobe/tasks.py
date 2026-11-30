@@ -277,7 +277,7 @@ def check(task: dict, sb, gold: str | None) -> tuple[bool, str]:
         return got == exp, "match" if got == exp else f"expected {exp}, got {got[:5]}"
     if k == "layout":
         root = sb.workdir / c["root"]
-        got = sorted(str(p.relative_to(sb.workdir)) for p in root.rglob("*") if p.is_file())
+        got = sorted(p.relative_to(sb.workdir).as_posix() for p in root.rglob("*") if p.is_file())
         return got == c["expected"], "match" if got == c["expected"] else f"{len(got)} files in wrong layout"
     raise ValueError(k)
 
