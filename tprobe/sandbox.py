@@ -19,7 +19,7 @@ class _Base:
         for rel, content in files.items():
             p = self.workdir / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content)
+            p.write_text(content, newline="\n")
 
     def read(self, rel: str) -> str | None:
         p = self.workdir / rel
