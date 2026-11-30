@@ -24,6 +24,8 @@ class ChatClient:
         base, model = os.environ.get(f"{prefix}_BASE_URL"), os.environ.get(f"{prefix}_MODEL")
         if not base or not model:
             raise SystemExit(f"Set {prefix}_BASE_URL and {prefix}_MODEL (see .env.example)")
+        if os.environ.get(f"{prefix}_MAX_TOKENS"):  # reasoning models need room before the JSON action
+            kw["max_tokens"] = int(os.environ[f"{prefix}_MAX_TOKENS"])
         return cls(base, model, os.environ.get(f"{prefix}_API_KEY"), **kw)
 
     def chat(self, messages: list[dict], temperature: float | None = None) -> str:
