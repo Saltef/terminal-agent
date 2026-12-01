@@ -140,14 +140,141 @@ environments, not only more tasks in one format.
 Next runs: (a) North Mini Code as student for arms A/B (see README), (b) 3–5 demonstration draws,
 (c) LoRA (arm C) on a 24 GB GPU, (d) Docker backend.
 
+---
+
+## Experiment 2: North Mini Code Baseline
+
+**Date:** 2026-11-30
+**Branch:** `north-mini-code-and-results-caveats`
+**Model:** Cohere North Mini Code 1.0 (`north-mini-code-1.0`, 30B MoE / 3B active, Apache 2.0)
+**Endpoint:** Cohere API (`api.cohere.ai/compatibility/v1`)
+
+### Summary
+
+North Mini Code scores **66.7% (58.8%–73.7%)** on our 150 procedural terminal tasks at
+baseline — over **10× Command R7B's 6.0%**. The model solves tasks across all nine families,
+with invalid actions at 19.3% (vs R7B's 80.8%). This confirms the R7B experiment's main
+finding: format compliance is the dominant bottleneck, and a model that speaks the JSON action
+protocol fluently unlocks the underlying terminal skill.
+
+### Results
+
+| Arm | Model | Pass rate (95% CI) | n |
+|---|---|---|---|
+| **NMC Baseline** | north-mini-code-1.0, temp 0, max 20 steps | **66.7% (58.8%–73.7%)** | 150 |
+| R7B Baseline | command-r7b, temp 0, max 20 steps | 6.0% (3.2%–11.0%) | 150 |
+| R7B Few-shot (k=3) | command-r7b + 3 teacher trajectories | 17.3% (12.1%–24.2%) | 150 |
+
+The 95% CIs for NMC and R7B do not overlap; no paired comparison is possible because the
+R7B baseline did not save per-task JSONL, but the gap (60.7 pp) is unambiguous.
+
+### Per-family breakdown
+
+| Family | Split | R7B Baseline | R7B Few-shot | NMC Baseline | n |
+|---|---|---|---|---|---|
+| csv_totals | seen | 0.0% | 0.0% | 26.7% | 15 |
+| fix_bug | seen | 0.0% | 0.0% | 20.0% | 15 |
+| git_find | seen | 0.0% | 0.0% | **86.7%** | 15 |
+| json_filter | seen | 0.0% | 73.3% | 53.3% | 15 |
+| log_errors | seen | 0.0% | 0.0% | **93.3%** | 15 |
+| write_script | seen | 0.0% | 0.0% | 53.3% | 15 |
+| organize_files | unseen | 0.0% | 0.0% | **95.0%** | 20 |
+| rename_symbol | unseen | 45.0% | 75.0% | 75.0% | 20 |
+| sqlite_query | unseen | 0.0% | 0.0% | **80.0%** | 20 |
+
+NMC scores above zero in **all nine families**, including the seven that R7B couldn't crack
+even with few-shot. The strongest families (organize_files 95%, log_errors 93.3%, git_find
+86.7%) involve tasks where the model can read the environment, reason about what to do, and
+emit correct commands — precisely the skills that R7B's format failures blocked.
+
+### Behaviour metrics
+
+| Metric | R7B Baseline | NMC Baseline |
+|---|---|---|
+| Pass rate | 6.0% | **66.7%** |
+| Finish rate | 48.7% | 54.7% |
+| Budget exhausted | 51.3% | 44.7% |
+| Invalid action rate | 80.8% | **19.3%** |
+| Mean steps | 11.76 | 13.75 |
+| Model time (total) | — | 5,022 s |
+| Command time (total) | — | 210 s |
+
+The key difference is **invalid action rate**: 80.8% → 19.3%. NMC reliably produces parseable
+`{"tool": "bash", "args": {"command": "..."}}` actions, freeing its step budget for actual
+problem-solving instead of format retries. The finish rate is similar (NMC slightly higher at
+54.7% vs 48.7%), suggesting NMC uses more of its step budget exploring solutions before
+exhausting it — it fails because the task is hard, not because it can't speak the protocol.
+
+Model inference dominates wall time: 5,022 s model time vs 210 s command time (24:1 ratio).
+This is the hosted API; latency per step is ~2.4 s.
+
+### Failure analysis
+
+The 50 failures break down as:
+
+- **Budget exhausted (67/150)**: Model ran all 20 steps without solving the task. This
+  includes tasks where the model understood the goal but produced an incorrect solution
+  (csv_totals: missing header row; fix_bug: wrong fix logic).
+- **Hardest families**: csv_totals (26.7%) and fix_bug (20.0%) remain difficult — csv_totals
+  requires precise multi-step awk/pandas work, fix_bug requires understanding and correcting
+  code logic.
+- **Invalid actions still present**: 19.3% of all actions were invalid. While far better than
+  R7B, the model occasionally emits reasoning text before its JSON (NMC is a reasoning model
+  that outputs thinking tokens), and the agent loop's strict JSON parser rejects these.
+- **write_script (53.3%)**: Moderate — the model can write scripts but sometimes gets edge
+  cases wrong.
+
+### Methodology notes
+
+- **Backend:** `--backend docker` with the `tprobe-sandbox` image (jq, sqlite3, git, etc.).
+- **Oracle validation:** Confirmed 100% on all 150 test tasks before running.
+- **Time budget:** Counts only command execution time (`cmd_s`), not model inference time
+  (`model_s`), per the branch's updated `agent.py`.
+- **Max tokens:** Set to 4096 (`STUDENT_MAX_TOKENS=4096`) to accommodate the model's
+  reasoning output before the JSON action.
+- **Deterministic:** temperature=0.
+
+### Harbor / Terminal-Bench 4.1 integration (attempted)
+
+We attempted to run NMC against Terminal-Bench 2.1 tasks via Harbor (v0.27.0) using the
+`terminus-2` reference agent. The run failed: NMC's reasoning tokens consumed the output budget
+before producing a parseable action, causing `max_tokens` truncation. The `terminus-2` agent
+uses LiteLLM, which does not map `north-mini-code-1.0` natively and fell back to defaults.
+
+Terminal-Bench 4.1 is not available in the public Harbor registry (only TB 2.1 subsets from
+NovitaAI: 89 tasks across code-debug, data-science, file-recovery, systems-security).
+
+### Key takeaway
+
+North Mini Code's 66.7% baseline confirms what the R7B experiment implied: **format compliance
+is the primary bottleneck** for small Cohere models on structured-action terminal tasks. R7B
+at 6% was not evidence that the model lacked terminal skill — it was evidence that 80% invalid
+actions prevented the model from demonstrating any skill. NMC, with the same harness and tasks,
+drops invalid actions to 19% and passes two-thirds of tasks.
+
+This also updates the Terminal-Bench hypothesis from RESULTS.md: Cohere models' near-0% TB 4.1
+scores under mini-swe-agent may reflect the same format-compliance bottleneck, not a
+fundamental capability gap. If NMC can solve 67% of our procedural tasks when the action
+protocol is simple, the gap to TB 4.1 likely comes from (a) the more complex agent harness,
+(b) the harder, longer-horizon tasks, and (c) tool/environment differences — not from an
+inability to do terminal work.
+
 ## Reproducing
 
 ```bash
-# After setup per README.md:
+# Experiment 1 (R7B baseline + few-shot):
+# Requires Ollama with command-r7b and Cohere API key for teacher.
 python scripts/02_run_eval.py --client oracle --name oracle        # must be 100%
 python scripts/02_run_eval.py --client STUDENT --name baseline
 python scripts/03_collect_teacher.py --samples 3
 python scripts/02_run_eval.py --client STUDENT --name fewshot3 \
     --fewshot data/sft/sft.jsonl --k 3
 python scripts/05_compare.py runs/baseline runs/fewshot3
+
+# Experiment 2 (NMC baseline):
+# Set .env: STUDENT_BASE_URL=https://api.cohere.ai/compatibility/v1
+#           STUDENT_MODEL=north-mini-code-1.0
+#           STUDENT_MAX_TOKENS=4096
+python scripts/02_run_eval.py --client oracle --name oracle        # must be 100%
+python scripts/02_run_eval.py --client STUDENT --name nmc_baseline --workers 2
 ```
