@@ -4,11 +4,11 @@
 
 ## Format compliance, not terminal skill, is the bottleneck
 
-Small Cohere models fail terminal-agent benchmarks because they cannot reliably produce the JSON actions the harness requires, not because they lack the ability to solve the tasks.
+Small Cohere models fail terminal-agent benchmarks on format compliance: most of their actions are unparseable JSON, so the harness never sees what they can do.
 
-We tested two Cohere models on 150 procedurally generated terminal tasks (9 families, 20 steps max, Docker sandbox). Command R7B scored 6%; 81% of its actions were unparseable JSON. Three teacher demonstrations tripled that to 17% by cutting invalid actions to 55%. North Mini Code 1.0, which speaks the protocol natively (19% invalid), scored 67% on the same tasks with no demonstrations at all.
+We tested two Cohere models on 150 procedurally generated terminal tasks (9 families, 20 steps max, Docker sandbox). Command R7B scored 6%; 81% of its actions were unparseable JSON. Three teacher demonstrations tripled that to 17% by cutting invalid actions to 55%. North Mini Code 1.0, which speaks the protocol natively (19% invalid), scored 67% on the same tasks with no demonstrations.
 
-On real Terminal-Bench 4.1 tasks, NMC's format was correct. It failed because those tasks require 100+ agent turns and deep domain expertise, not better format compliance.
+On real Terminal-Bench 4.1 tasks, NMC's format was correct. It failed because those tasks require 100+ agent turns and deep domain expertise.
 
 | Experiment | Model | Pass rate (95% CI) | n | Invalid actions |
 |---|---|---|---|---|
@@ -26,7 +26,7 @@ On real Terminal-Bench 4.1 tasks, NMC's format was correct. It failed because th
 **Student:** Command R7B (7B, local via Ollama, 5.1 GB)
 **Teacher:** Command A+ (via Cohere API)
 
-Each task gives the model a goal and a Docker shell. The model must emit `{"tool": "bash", "args": {"command": "..."}}` to run commands or `{"tool": "finish"}` to stop. R7B produced unparseable output on 81% of actions, exhausting its 20-step budget on format errors before attempting the actual task.
+Each task gives the model a goal and a Docker shell. The model must emit `{"tool": "bash", "args": {"command": "..."}}` to run commands or `{"tool": "finish"}` to stop. R7B produced unparseable output on 81% of actions, exhausting its 20-step budget on format errors before attempting the task.
 
 Three teacher trajectories in the prompt cut invalid actions to 55% and tripled the pass rate from 6% to 17% (McNemar p = 1.5e-5, 17 tasks fixed, 0 broken). But the gain was narrow: it concentrated in two of nine families, and six families stayed at 0% in both arms.
 
@@ -114,11 +114,11 @@ The strongest families (organize_files 95%, log_errors 93%, git_find 87%) involv
 | Model time (total) | -- | 5,022 s |
 | Command time (total) | -- | 210 s |
 
-Invalid actions dropped from 81% to 19%. NMC uses more of its step budget on actual problem-solving rather than format retries. Its failures are task difficulty (wrong fix logic, missing output formatting), not protocol confusion. Model inference dominated wall time at a 24:1 ratio over command execution.
+Invalid actions dropped from 81% to 19%. NMC spends its step budget solving tasks instead of retrying formats. Its failures come from task difficulty: wrong fix logic, missing output formatting. Model inference dominated wall time at a 24:1 ratio over command execution.
 
 ### NMC failure patterns
 
-The 50 failures (33%) fall into two categories. Budget exhaustion (67 of 150 tasks): the model ran all 20 steps without solving the task, typically understanding the goal but producing an incorrect solution. The hardest families were csv_totals (27% pass, requires precise awk/pandas work) and fix_bug (20% pass, requires understanding and correcting code logic). The remaining 19% invalid action rate comes from NMC's reasoning tokens appearing before the JSON action, which the strict parser rejects.
+The 50 failures (33%) cluster in two patterns. Most ran all 20 steps, understanding the goal but producing the wrong solution. The hardest families were csv_totals (27% pass, requires precise awk/pandas work) and fix_bug (20% pass, requires code logic fixes). The residual 19% invalid action rate comes from NMC's reasoning tokens leaking before the JSON action, which the strict parser rejects.
 
 ---
 
@@ -127,7 +127,7 @@ The 50 failures (33%) fall into two categories. Budget exhaustion (67 of 150 tas
 **Agent:** terminus-2 (Harbor v0.27.0 reference agent)
 **Dataset:** harbor-framework/terminal-bench v4.1.0 (66 tasks)
 
-We ran NMC against real TB 4.1 tasks to test whether the format-compliance finding extends to the industry benchmark. It does not: NMC's format was correct on TB 4.1. It failed because the tasks are harder.
+NMC's format was correct on TB 4.1, but every task ran out of turns before finishing.
 
 Seven tasks completed across two runs (3 at 15 turns, 4 at 30 turns). All seven produced `RewardFileNotFoundError`, meaning the model could not produce the expected output files within the turn limit. But the terminal recordings show the model was doing real work:
 
@@ -140,7 +140,7 @@ Seven tasks completed across two runs (3 at 15 turns, 4 at 30 turns). All seven 
 
 On atrx-vep-crispr, NMC parsed genomic CDS sequences and compared wild-type against mutated transcripts. On batched-eval-parity, it rewrote evaluate.py with bug fixes and verified imports. On bun-sourcemap-leak, it built source maps with correct privacy filtering. Each task consumed 750k to 1.1M prompt tokens and exhausted its full turn budget while making visible progress.
 
-TB 4.1 tasks need 100+ turns for frontier models. NMC had 30. The bottleneck here is reasoning depth, long-context coherence, and domain breadth, not action-format compliance.
+TB 4.1 tasks need 100+ turns for frontier models. NMC had 30.
 
 ---
 
