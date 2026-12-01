@@ -48,18 +48,22 @@ def run_episode(client, sandbox, task: dict, max_steps: int = 20, cmd_timeout: i
         client = client.for_task(task)
     t0 = time.time()
     stats = {"steps": 0, "invalid_actions": 0, "cmd_timeouts": 0, "nonzero_exits": 0, "finished": False,
-             "budget_exhausted": False}
+             "budget_exhausted": False, "model_s": 0.0, "cmd_s": 0.0}
     try:
         sandbox.start()
         gold = prepare(task, sandbox)
         msgs = build_messages(task["instruction"], fewshot)
         n_prefix = len(msgs) - 1
         for _ in range(max_steps):
-            if time.time() - t0 > wall_budget_s:
+            # The time budget counts sandbox (command) time only, so slow local or remote
+            # inference cannot turn into task failures and bias arms with longer prompts.
+            if stats["cmd_s"] > wall_budget_s:
                 stats["budget_exhausted"] = True
                 break
             stats["steps"] += 1
+            tm = time.time()
             reply = client.chat(msgs, temperature=temperature)
+            stats["model_s"] += time.time() - tm
             msgs.append({"role": "assistant", "content": reply})
             act = parse_action(reply)
             if act is None or act[0] not in ("bash", "finish"):
@@ -70,7 +74,9 @@ def run_episode(client, sandbox, task: dict, max_steps: int = 20, cmd_timeout: i
             if tool == "finish":
                 stats["finished"] = True
                 break
+            tc = time.time()
             r = sandbox.run(str(args.get("command", "")), timeout=cmd_timeout)
+            stats["cmd_s"] += time.time() - tc
             stats["cmd_timeouts"] += r["timed_out"]
             stats["nonzero_exits"] += r["exit_code"] != 0
             out = r["output"]
@@ -84,7 +90,8 @@ def run_episode(client, sandbox, task: dict, max_steps: int = 20, cmd_timeout: i
     finally:
         sandbox.close()
     return {"id": task["id"], "family": task["family"], "split_group": task["split_group"],
-            "passed": passed, "detail": detail, "wall_s": round(time.time() - t0, 1), **stats,
+            "passed": passed, "detail": detail, "wall_s": round(time.time() - t0, 1),
+            **{k: round(v, 1) if isinstance(v, float) else v for k, v in stats.items()},
             "messages": [msgs[0]] + msgs[n_prefix:]}
 
 
