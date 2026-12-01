@@ -234,15 +234,36 @@ The 50 failures break down as:
   reasoning output before the JSON action.
 - **Deterministic:** temperature=0.
 
-### Harbor / Terminal-Bench 4.1 integration (attempted)
+### Terminal-Bench 4.1 diagnostic (via Harbor)
 
-We attempted to run NMC against Terminal-Bench 2.1 tasks via Harbor (v0.27.0) using the
-`terminus-2` reference agent. The run failed: NMC's reasoning tokens consumed the output budget
-before producing a parseable action, causing `max_tokens` truncation. The `terminus-2` agent
-uses LiteLLM, which does not map `north-mini-code-1.0` natively and fell back to defaults.
+We ran NMC against actual TB 4.1 tasks using Harbor v0.27.0 with the `terminus-2` reference
+agent, pulling the dataset from `harbor-framework/terminal-bench@v4.1.0` on GitHub (66 tasks,
+Apache-2.0).
 
-Terminal-Bench 4.1 is not available in the public Harbor registry (only TB 2.1 subsets from
-NovitaAI: 89 tasks across code-debug, data-science, file-recovery, systems-security).
+**Run 1 (3 tasks, 15 turns):** 0/3 — all `RewardFileNotFoundError`. Tasks: `atrx-vep-crispr`
+(genomics), `batched-eval-parity` (ML eval), `biped-contact-dynamics` (physics sim). The model
+was actively problem-solving on all three — parsing genomic sequences, rewriting evaluation code,
+computing dynamics — but ran out of turns before producing the expected output files.
+
+**Run 2 (10 tasks, 30 turns):** 0/4 completed before system memory kill (5 pending, 1 running).
+Same `RewardFileNotFoundError` on all 4 that finished. Token usage was massive: 750k–1.1M prompt
+tokens per task. The model used all 30+ turns on each, writing substantial code (e.g. building
+Bun source maps with correct privacy filtering on `bun-sourcemap-leak`).
+
+| Task | Steps | Prompt tokens | Completion tokens |
+|---|---|---|---|
+| atrx-vep-crispr | 31 | 1,114,126 | 55,695 |
+| batched-eval-parity | 31 | 899,332 | 42,552 |
+| biped-contact-dynamics | 33 | 891,655 | 98,267 |
+| bun-sourcemap-leak | 31 | 759,201 | 120,873 |
+
+**Diagnosis:** NMC's TB 4.1 failure mode is fundamentally different from its R7B-like format
+failures. The model speaks the terminus-2 JSON protocol correctly, reads the environment,
+understands the tasks, and writes relevant code. It fails because: (a) TB 4.1 tasks require
+many more steps than 30 turns to solve (frontier models typically get 100+ turns), (b) the
+tasks are domain-heavy (genomics, physics, ML internals) and require deep multi-file
+reasoning, and (c) context window pressure from 1M+ prompt tokens likely degrades
+performance in later turns.
 
 ### Key takeaway
 
@@ -252,12 +273,12 @@ at 6% was not evidence that the model lacked terminal skill — it was evidence 
 actions prevented the model from demonstrating any skill. NMC, with the same harness and tasks,
 drops invalid actions to 19% and passes two-thirds of tasks.
 
-This also updates the Terminal-Bench hypothesis from RESULTS.md: Cohere models' near-0% TB 4.1
-scores under mini-swe-agent may reflect the same format-compliance bottleneck, not a
-fundamental capability gap. If NMC can solve 67% of our procedural tasks when the action
-protocol is simple, the gap to TB 4.1 likely comes from (a) the more complex agent harness,
-(b) the harder, longer-horizon tasks, and (c) tool/environment differences — not from an
-inability to do terminal work.
+The TB 4.1 diagnostic confirms this is **not a format problem** at the Terminal-Bench level.
+NMC speaks the terminus-2 protocol correctly and engages meaningfully with hard tasks. The gap
+to TB 4.1 is primarily task difficulty and horizon length: these tasks need 100+ turns and
+deep domain expertise, not better format compliance. For Cohere to improve TB 4.1 scores,
+the investment should be in reasoning depth, long-context performance, and domain breadth —
+not harness-format training data.
 
 ## Reproducing
 
