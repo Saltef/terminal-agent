@@ -2,5 +2,6 @@
 data/
 runs/
 out/
+jobs/
 __pycache__/
 .venv/
