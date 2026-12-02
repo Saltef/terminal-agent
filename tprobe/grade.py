@@ -55,8 +55,20 @@ def summarize(results):
             "by_family": {f: _block(v) for f, v in sorted(fam.items())}}
 
 
-def paired_compare(a, b, n_boot=10000, seed=0):
+def paired_compare(a, b, n_boot=10000, seed=0, allow_partial=False):
+    """Paired comparison on the same tasks. Refuses duplicate ids, and by default refuses runs whose
+    task-id sets differ (an incomplete or different run would otherwise shrink n silently).
+    With allow_partial=True it compares the overlap and reports what was left out."""
+    for name, rs in (("A", a), ("B", b)):
+        ids_ = [r["id"] for r in rs]
+        if len(ids_) != len(set(ids_)):
+            dup = sorted({i for i in ids_ if ids_.count(i) > 1})
+            raise ValueError(f"run {name} has duplicate task ids: {dup[:5]}")
     ra, rb = {r["id"]: bool(r["passed"]) for r in a}, {r["id"]: bool(r["passed"]) for r in b}
+    only_a, only_b = sorted(set(ra) - set(rb)), sorted(set(rb) - set(ra))
+    if (only_a or only_b) and not allow_partial:
+        raise ValueError(f"task-id sets differ: {len(only_a)} only in A (e.g. {only_a[:3]}), "
+                         f"{len(only_b)} only in B (e.g. {only_b[:3]}); pass allow_partial=True to compare the overlap")
     ids = sorted(set(ra) & set(rb))
     if not ids:
         raise ValueError("no overlapping task ids")
@@ -70,7 +82,8 @@ def paired_compare(a, b, n_boot=10000, seed=0):
     p = 1.0 if m == 0 else min(1.0, 2 * sum(math.comb(m, j) for j in range(min(b01, b10) + 1)) / 2 ** m)
     out = {"n_paired": n, "pass_a": sum(da) / n, "pass_b": sum(db) / n, "delta": sum(diffs) / n,
            "delta_ci95": [boots[int(0.025 * n_boot)], boots[int(0.975 * n_boot) - 1]],
-           "fixed_by_b": b01, "broken_by_b": b10, "mcnemar_p": p}
+           "fixed_by_b": b01, "broken_by_b": b10, "mcnemar_p": p,
+           "excluded_only_a": len(only_a), "excluded_only_b": len(only_b)}
     fam = {r["id"]: r.get("family") for r in a}
     if all(fam.get(i) for i in ids):
         out.update(family_cluster_bootstrap([(fam[i], d) for i, d in zip(ids, diffs)], n_boot, seed))

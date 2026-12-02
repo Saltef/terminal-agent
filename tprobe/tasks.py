@@ -273,6 +273,10 @@ def check(task: dict, sb, gold: str | None) -> tuple[bool, str]:
         from collections import Counter
         cnt = Counter(c["hidden_input"].split())
         exp = [f"{n} {w}" for w, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))[: c["k"]]]
+        if r["timed_out"]:
+            return False, "script timed out"
+        if r["exit_code"] != 0:
+            return False, f"script exited with {r['exit_code']}"
         got = [l.strip() for l in r["output"].strip().splitlines()]
         return got == exp, "match" if got == exp else f"expected {exp}, got {got[:5]}"
     if k == "layout":
