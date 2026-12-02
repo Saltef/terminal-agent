@@ -8,7 +8,7 @@ On 81% of Command R7B's turns, the harness could not extract a usable action fro
 
 We tested two Cohere models on 150 procedurally generated terminal tasks (9 families, 20 steps max). Command R7B scored 6%; on 81% of its turns no `bash`/`finish` action could be parsed. Three teacher demonstrations cut that to 55% and raised the pass rate to 17%, with the gain concentrated in two of nine families. North Mini Code 1.0 had a 19% action-parsing failure rate and scored 67% on the same tasks with no demonstrations. The R7B and NMC runs differ in more than the model (see [How comparable are the R7B and NMC runs?](#how-comparable-are-the-r7b-and-nmc-runs)), so that gap is descriptive.
 
-An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2 agent with a 30-turn cap, solved none. Every recorded task hit the turn cap.
+An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2 agent with a 30-turn cap, solved none. None finished before its turn cap.
 
 **About the "action-parsing failure" column.** It was reported in earlier versions as "invalid actions" or "unparseable JSON". The parser is permissive: it accepts the first JSON object with a `"tool"` key anywhere in the reply, including one wrapped in prose or code fences, and does not validate arguments. The column is the share of replies from which no usable `bash`/`finish` action could be extracted. It is not a strict JSON-compliance rate; a strict failure rate would be at least as high. For NMC the breakdown by cause is below ([NMC action breakdown](#nmc-action-breakdown)). The R7B trajectories were not kept when the pod was destroyed (only summaries survive), so R7B cannot be broken down.
 
@@ -173,7 +173,7 @@ What this shows:
 
 This is an exploratory look at 7 of 66 tasks, one attempt each, with a 15- or 30-turn cap. It is not an estimate of NMC's Terminal-Bench 4.1 score. terminus-2 builds the prompt and parses the model's actions, so these runs do not measure NMC's own protocol compliance the way Experiments 1 and 2 do.
 
-Seven tasks ran to the end of their turn cap across two runs (3 at 15 turns, 4 at 30 turns; the table shows the 30-turn run). All seven ended with `RewardFileNotFoundError`: Harbor found no reward file for the trial, so none was scored as solved. The terminal recordings show the model doing relevant work:
+Seven tasks were attempted across two runs: 3 with `max_turns=15` and 4 with `max_turns=30` (the command under Reproducing is the 30-turn run; the 15-turn run used the same command with `max_turns=15`). The table shows only the 4 tasks from the 30-turn run. Its Steps column is the step count in Harbor's trajectory log, which is 31 to 33, above the 30-turn cap, most likely because the log also records steps that are not model turns (such as the initial task prompt). We have not confirmed the exact mapping, so read Steps as "the full 30-turn budget was used", not as 31 to 33 model turns. All seven ended with `RewardFileNotFoundError`: Harbor found no reward file for the trial, so none was scored as solved. The terminal recordings show the model doing relevant work:
 
 | Task | Domain | Steps | Prompt tokens |
 |---|---|---|---|
@@ -184,7 +184,7 @@ Seven tasks ran to the end of their turn cap across two runs (3 at 15 turns, 4 a
 
 On atrx-vep-crispr, NMC parsed genomic CDS sequences and compared wild-type against mutated transcripts. On batched-eval-parity, it rewrote evaluate.py with bug fixes and verified imports. On bun-sourcemap-leak, it built source maps with correct privacy filtering. Each task consumed 750k to 1.1M prompt tokens **in total across all its turns** (about 25k to 36k per call on average; the context was capped at 128k input tokens) and used its full turn budget while making visible progress.
 
-With 7 tasks and a 30-turn cap, these runs cannot separate "needs more turns" from "cannot solve the task". Whether a longer budget would help is the open question (next step 3).
+With 7 tasks and a 15- or 30-turn cap, these runs cannot separate "needs more turns" from "cannot solve the task". Whether a longer budget would help is the open question (next step 3).
 
 ---
 
@@ -194,7 +194,7 @@ Cohere models score near 0% on Terminal-Bench 4.1 under mini-swe-agent (Artifici
 
 For a small model like R7B, the first problem is producing a usable action at all: on 81% of turns none could be parsed. Demonstrations helped on these synthetic tasks, so harness-format trajectories are a cheap first step. Even with perfect format, R7B may lack the capability for TB 4.1 tasks; we did not test that.
 
-For NMC, action parsing was much less of a problem on the synthetic tasks (19%). On 7 TB 4.1 tasks it made progress but finished none within 30 turns. That points toward harder, longer, domain-rich trajectories rather than more format data, but 7 tasks under one agent harness cannot establish which skill is missing.
+For NMC, action parsing was much less of a problem on the synthetic tasks (19%). On 7 TB 4.1 tasks it made progress but finished none within 15 or 30 turns. That points toward harder, longer, domain-rich trajectories rather than more format data, but 7 tasks under one agent harness cannot establish which skill is missing.
 
 ---
 
