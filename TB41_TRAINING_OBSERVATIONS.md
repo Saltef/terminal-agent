@@ -6,7 +6,7 @@
 
 ## Key observation
 
-North Mini Code 1.0 already has the agent-protocol fluency to work on Terminal-Bench 4.1 tasks. It fails because the tasks are harder than what the model can solve in 30 turns, not because it cannot speak the harness format. Improving TB 4.1 scores requires harder training data: successful long-horizon trajectories on domain-rich tasks, collected from your frontier models and used for supervised fine-tuning first, then reinforcement learning.
+In an exploratory run on 7 of the 66 Terminal-Bench 4.1 tasks (Harbor's terminus-2 agent, 30-turn cap), North Mini Code 1.0 made visible progress but finished none. The tasks appear harder than what it can solve in 30 turns; with 7 tasks and one harness, this is a hypothesis, not a finding. If it holds, improving TB 4.1 scores would need harder training data: successful long-horizon trajectories on domain-rich tasks, collected from your frontier models and used for supervised fine-tuning first, then reinforcement learning.
 
 The most direct path is to run Command A+ on TB 4.1 tasks, collect 200 to 500 successful trajectories, and fine-tune NMC on them. This single intervention addresses multi-step reasoning, domain knowledge, long-context usage, and horizon length simultaneously.
 
@@ -19,9 +19,9 @@ We evaluated two Cohere models on 150 procedurally generated terminal tasks (9 f
 | R7B baseline | command-r7b (7B) | 6.0% (3.2%--11.0%) | 150 | 80.8% |
 | R7B + 3 teacher demos | command-r7b | 17.3% (12.1%--24.2%) | 150 | 55.2% |
 | NMC baseline | north-mini-code-1.0 (30B MoE) | 66.7% (58.8%--73.7%) | 150 | 19.3% |
-| NMC on TB 4.1 | north-mini-code-1.0 / terminus-2 | 0% | 7 | ~0% |
+| NMC on TB 4.1 (exploratory) | north-mini-code-1.0 / terminus-2 | 0/7 | 7 | not measured |
 
-R7B's 6% score is a format problem: 81% of its actions are unparseable JSON. NMC's 0% on TB 4.1 is a difficulty problem: its format was correct on every task, but each task exhausted its 30-turn budget while consuming 750k to 1.1M prompt tokens. The two problems need different fixes.
+"Invalid actions" here means action-parsing failures: turns where the permissive parser could not extract any `bash`/`finish` action (see RESULTS.md). R7B's 6% looks like a problem of producing a usable action at all: 81% of its turns failed to parse. On TB 4.1, terminus-2 handles the protocol, and NMC used its full 30-turn budget on each task, consuming 750k to 1.1M prompt tokens in total per task across all turns. The R7B and NMC proxy runs were made under different conditions, so the comparison is descriptive.
 
 ## The four gaps between NMC and TB 4.1, and how to close them
 
@@ -33,17 +33,17 @@ NMC approaches tasks one command at a time. On `batched-eval-parity`, it edited 
 
 **How to train.** Supervised fine-tuning on 200 to 500 successful trajectories is the first step. Each trajectory is 64k to 128k tokens, so a dataset of 300 trajectories is roughly 25M to 40M tokens of agent data. After SFT establishes a baseline, train a process reward model (PRM) on step-level labels (productive vs wasteful steps) and use it for RL. The PRM data can come from comparing successful and failed trajectories on the same task: steps that appear in solves but not in failures are productive.
 
-**Expected cost.** Each TB 4.1 task costs roughly 1M prompt tokens per attempt from a frontier model. At a 30% solve rate and 3 attempts per task, collecting 200 trajectories from 66 tasks would cost roughly 600M prompt tokens from Command A+. This is the largest cost in the plan and the highest-leverage spend.
+**Expected cost.** Each TB 4.1 attempt cost NMC roughly 1M cumulative prompt tokens at 30 turns; assume similar or more for Command A+ at longer budgets. At a 30% solve rate and 3 attempts per task, collecting 200 trajectories from 66 tasks would cost roughly 600M prompt tokens from Command A+. This is the largest cost in the plan and the highest-leverage spend.
 
-### 2. Long-context performance: quality degrades past 750k tokens
+### 2. Long-context use over a long agent loop (not directly tested)
 
-Each TB 4.1 task filled 750k to 1.1M prompt tokens. NMC's 4096-token sliding window means information from early turns (file contents, error messages, partial fixes) is accessible only through global attention heads. At 1M tokens, those heads are spread across the full context.
+The 750k to 1.1M prompt tokens per TB 4.1 task are cumulative across about 31 calls, not the size of any one context: the average call was roughly 25k to 36k tokens, and input was capped at 128k. So these runs do not show quality degrading at long context. What they do show is that a 100+ turn episode would push the context toward the cap, so long-context use inside agent loops is worth testing directly. (Earlier drafts also cited a 4096-token sliding window in NMC; check that against Cohere's published architecture before relying on it.)
 
 **What to collect.** The same Command A+ trajectories from recommendation 1 are naturally 64k to 128k tokens. Additionally, create synthetic needle-in-a-haystack examples embedded in agent conversations. Plant a fact (a file path, a variable name, an error code) at position 10k, 50k, or 100k in a conversation, and require the model to use it at the end.
 
-**How to train.** Fine-tune on the full-length trajectories (not truncated). Most SFT pipelines cap sequence length at 8k or 16k tokens. Running at 64k to 128k is more expensive per example but teaches the attention mechanism to preserve long-range dependencies in agent-loop data. Consider also training NMC to emit periodic state summaries ("progress so far: identified the bug in line 42, the modulo operation is wrong, next step is to fix it and re-run tests"). This compresses useful information into recent tokens where sliding-window attention is strongest.
+**How to train.** Fine-tune on the full-length trajectories (not truncated). Most SFT pipelines cap sequence length at 8k or 16k tokens. Running at 64k to 128k is more expensive per example but teaches the attention mechanism to preserve long-range dependencies in agent-loop data. Consider also training NMC to emit periodic state summaries ("progress so far: identified the bug in line 42, the modulo operation is wrong, next step is to fix it and re-run tests"). This keeps the useful state in recent tokens, which is cheaper to attend to whatever the attention configuration.
 
-**Architecture note.** If NMC's sliding window size (4096) is a hard constraint on long-range attention, increasing it to 8192 or 16384 during fine-tuning (with RoPE interpolation) may yield a larger gain than any data intervention. This is worth benchmarking before committing to data collection.
+**Architecture note.** If NMC uses sliding-window attention, the window size is a plausible constraint on long-range use in agent loops, and is worth benchmarking before committing to data collection. We have not verified NMC's attention configuration.
 
 ### 3. Domain breadth: TB 4.1 spans domains NMC covers thinly
 
@@ -79,7 +79,7 @@ Phases 1 through 3 can run in parallel. Phase 2 (SFT) is the highest-leverage si
 
 ## Caveats
 
-Our TB 4.1 sample is 7 tasks (of 66). The observations about NMC's behaviour on these tasks are diagnostic, not statistically powered. The proxy-task evaluation (n=150) is statistically sound (Wilson 95% CIs, paired bootstrap, McNemar tests) but uses synthetic tasks that are easier than TB 4.1.
+Our TB 4.1 sample is 7 tasks (of 66), one attempt each, under Harbor's terminus-2 agent. The observations about NMC's behaviour on these tasks are exploratory, not statistically powered, and the agent harness shapes what the model sees and how its actions are parsed. The proxy-task evaluation (n=150) reports Wilson 95% CIs, a task-level paired bootstrap and McNemar tests, but its tasks come from 9 templates: when families rather than tasks are resampled, the few-shot gain's interval includes zero. Its tasks are also synthetic and much easier than TB 4.1.
 
 The pass-rate estimates for the trajectory collection cost assume Command A+ solves TB 4.1 tasks at roughly 30%. If Command A+'s solve rate is lower, the cost scales proportionally. A pilot run of 10 tasks would calibrate this estimate before committing to full collection.
 
