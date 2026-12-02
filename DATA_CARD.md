@@ -7,24 +7,35 @@ improves a small model, and whether the gain transfers to unseen task types. It 
 - `data/tasks/train.jsonl`: 300 tasks from 6 seen families.
 - `data/tasks/test.jsonl`: about 150 tasks, about 90 from seen families and 60 from 3 unseen families.
 - Each task holds an instruction, starting files, setup commands, a checker spec and a reference solution.
-- `data/sft/sft.jsonl`: teacher trajectories that passed the checker on train tasks.
+- `data/sft/sft.jsonl`: teacher trajectories (Command A+ via Cohere's API, 3 rollouts per train task at
+  temperature 0.7) that passed the checker; at most one per task. The reported run kept 279 trajectories.
 
-**Collection.** Fully synthetic, generated from seeded templates. No scraped, personal or licensed
-content. Nothing comes from Terminal-Bench.
+**Collection.**
+- *Tasks* are fully synthetic, generated from seeded templates. They contain no scraped, personal or
+  licensed content, and nothing comes from Terminal-Bench.
+- *Trajectories* are model outputs: the teacher's replies to those tasks, plus the sandbox output of
+  the commands it ran. They are not covered by the statement above (see Licensing).
 
 **Labels.** Programmatic checkers. They are validated by two checks on every task: the reference solution
 must pass, and an empty attempt must fail.
 
+**Trajectory quality.** A trajectory is kept if the final state passes the checker. Nothing else is scored:
+not efficiency (steps, tokens), redundant commands, robustness to input variation, or whether it exploited
+a checker weakness. Message structure is only checked by the permissive action parser. The first successful
+sample per task is kept, not the best one.
+
 **Splits.**
 - Family-level hold-out: the unseen families appear in test only.
-- Instance-level dedup: a SHA-256 of instruction, files and setup is compared against train.
+- Instance-level dedup: a SHA-256 of instruction, files and setup is compared against train. This removes
+  exact duplicates only; near-duplicates within a seen family are expected and not detected.
 
 **Known limitations.** Short, single-container tasks; 9 families; and template regularity that a model can learn.
 
-**Licensing.**
-- The generator code and tasks are yours.
-- Trajectories inherit the teacher's terms.
-- Adapters trained on Command R7B are CC-BY-NC.
+**Licensing.** These are different things and should be treated separately.
+- Generator code and generated tasks: written for this project, no third-party content.
+- Teacher trajectories: model outputs, governed by the teacher provider's terms for API outputs
+  (here Cohere's). Check that those terms allow training on and sharing the outputs before redistributing them.
+- Adapters trained on Command R7B: bound by R7B's CC-BY-NC 4.0 licence (non-commercial).
 
 **Versioning.** `data/tasks/manifest.json` stores the seed, the family lists and the file hashes. Record these
 with every result.

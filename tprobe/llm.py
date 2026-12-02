@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 import requests
@@ -17,6 +18,12 @@ class ChatClient:
         if api_key:
             self.headers["Authorization"] = f"Bearer {api_key}"
         self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        self._local = threading.local()  # one client is shared by worker threads
+
+    @property
+    def last_finish_reason(self):
+        """finish_reason of this thread's last reply ("length" = cut off at max_tokens)."""
+        return getattr(self._local, "finish_reason", None)
 
     @classmethod
     def from_env(cls, prefix: str, **kw):
@@ -38,6 +45,7 @@ class ChatClient:
                     j = r.json()
                     for k in self.usage:
                         self.usage[k] += (j.get("usage") or {}).get(k, 0) or 0
+                    self._local.finish_reason = j["choices"][0].get("finish_reason")
                     return j["choices"][0]["message"]["content"] or ""
                 if r.status_code not in (408, 429, 500, 502, 503, 504):
                     raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")

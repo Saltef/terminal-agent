@@ -20,6 +20,11 @@ MAX_OBS = 3000
 
 
 def parse_action(text: str):
+    """PERMISSIVE: returns the first JSON object anywhere in `text` that has a "tool" key.
+    It accepts prose or code fences around the object, ignores any later objects, and does not
+    validate the arguments. The system prompt asks for more (exactly one JSON object and nothing
+    else), so a parse failure here means "no usable action could be extracted", not
+    "the reply broke the protocol". See classify_action() for the stricter breakdown."""
     dec = json.JSONDecoder()
     i = text.find("{")
     while i != -1:
@@ -32,6 +37,61 @@ def parse_action(text: str):
             pass
         i = text.find("{", i + 1)
     return None
+
+
+VALID_TOOLS = ("bash", "finish")
+
+# Categories reported by classify_action(). Only the FAILURE ones count as action-parsing failures
+# (the metric the agent loop enforces); the ACCEPTED_* ones were executed but break the stated protocol.
+FAILURE = ("no_json", "invalid_json", "missing_tool", "unsupported_tool")
+ACCEPTED_NONSTRICT = ("extra_text", "code_fence", "multiple_objects", "bad_args")
+
+
+def _json_objects(text: str):
+    dec, out, i = json.JSONDecoder(), [], text.find("{")
+    while i != -1:
+        try:
+            obj, end = dec.raw_decode(text[i:])
+            if isinstance(obj, dict):
+                out.append((i, i + end, obj))
+                i = text.find("{", i + end)
+                continue
+        except json.JSONDecodeError:
+            pass
+        i = text.find("{", i + 1)
+    return out
+
+
+def classify_action(text: str) -> str:
+    """One label per model reply. Does not change what the loop accepts (parse_action does that).
+    Failures:  no_json | invalid_json (has '{' but nothing decodes; includes truncated replies)
+               | missing_tool (JSON decodes but no "tool" key) | unsupported_tool
+    Accepted:  strict (the reply is exactly one valid action) | code_fence (one action in a fence)
+               | extra_text (prose around the action) | multiple_objects | bad_args
+               (bash without a non-empty string command, or args not an object)."""
+    act = parse_action(text)
+    if act is None:
+        if "{" not in text:
+            return "no_json"
+        objs = _json_objects(text)
+        return "missing_tool" if objs else "invalid_json"
+    tool, _ = act
+    if tool not in VALID_TOOLS:
+        return "unsupported_tool"
+    objs = _json_objects(text)
+    first = next(o for o in objs if "tool" in o[2])
+    raw_args = first[2].get("args", {})
+    if not isinstance(raw_args, dict) or (
+            tool == "bash" and not (isinstance(raw_args.get("command"), str) and raw_args["command"].strip())):
+        return "bad_args"
+    if sum(1 for o in objs if "tool" in o[2]) > 1:
+        return "multiple_objects"
+    rest = (text[:first[0]] + text[first[1]:]).strip()
+    if not rest:
+        return "strict"
+    if rest.replace("```json", "").replace("```", "").strip() == "":
+        return "code_fence"
+    return "extra_text"
 
 
 def build_messages(instruction: str, fewshot=None):
@@ -47,8 +107,11 @@ def run_episode(client, sandbox, task: dict, max_steps: int = 20, cmd_timeout: i
     if hasattr(client, "for_task"):  # oracle: bind the reference solution of this exact task
         client = client.for_task(task)
     t0 = time.time()
+    # "invalid_actions" = action-parsing failures (no usable bash/finish action could be extracted).
+    # The name is kept so older runs/*.jsonl stay comparable; "action_kinds" breaks every reply down.
     stats = {"steps": 0, "invalid_actions": 0, "cmd_timeouts": 0, "nonzero_exits": 0, "finished": False,
-             "budget_exhausted": False, "model_s": 0.0, "cmd_s": 0.0}
+             "budget_exhausted": False, "model_s": 0.0, "cmd_s": 0.0, "truncated_replies": 0,
+             "action_kinds": {}}
     try:
         sandbox.start()
         gold = prepare(task, sandbox)
@@ -65,6 +128,10 @@ def run_episode(client, sandbox, task: dict, max_steps: int = 20, cmd_timeout: i
             reply = client.chat(msgs, temperature=temperature)
             stats["model_s"] += time.time() - tm
             msgs.append({"role": "assistant", "content": reply})
+            if getattr(client, "last_finish_reason", None) == "length":
+                stats["truncated_replies"] += 1
+            kind = classify_action(reply)
+            stats["action_kinds"][kind] = stats["action_kinds"].get(kind, 0) + 1
             act = parse_action(reply)
             if act is None or act[0] not in ("bash", "finish"):
                 stats["invalid_actions"] += 1

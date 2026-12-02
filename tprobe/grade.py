@@ -1,4 +1,10 @@
-"""Pass-rate statistics with Wilson CIs, and paired A/B comparison (bootstrap + exact McNemar)."""
+"""Pass-rate statistics with Wilson CIs, and paired A/B comparison (bootstrap + exact McNemar).
+
+Limits worth stating with every result: Wilson CIs and the task-level bootstrap treat the test
+tasks as independent draws. They are not: tasks come from 9 templates, so tasks in one family are
+correlated. paired_compare() therefore also reports a family-cluster bootstrap, which resamples
+whole families. With only 9 (or 3 unseen) families it is wide and coarse; read it as a robustness
+check, not a precise interval. Neither covers variance from the few-shot demo draw or the task seed."""
 from __future__ import annotations
 
 import math
@@ -24,8 +30,20 @@ def _block(rs):
             "finish_rate": sum(r["finished"] for r in rs) / n if n else 0.0,
             "budget_exhausted_rate": sum(r["budget_exhausted"] for r in rs) / n if n else 0.0,
             "mean_steps": sum(r["steps"] for r in rs) / n if n else 0.0,
-            "invalid_action_rate": sum(r["invalid_actions"] for r in rs) / steps,
-            "cmd_timeout_rate": sum(r["cmd_timeouts"] for r in rs) / steps}
+            # share of model replies from which no usable bash/finish action could be extracted
+            "action_parse_failure_rate": sum(r["invalid_actions"] for r in rs) / steps,
+            "invalid_action_rate": sum(r["invalid_actions"] for r in rs) / steps,  # old name, kept for old runs
+            "cmd_timeout_rate": sum(r["cmd_timeouts"] for r in rs) / steps,
+            "truncated_reply_rate": sum(r.get("truncated_replies", 0) for r in rs) / steps,
+            "action_kinds": _sum_kinds(rs)}
+
+
+def _sum_kinds(rs):
+    out = defaultdict(int)
+    for r in rs:
+        for k, v in (r.get("action_kinds") or {}).items():
+            out[k] += v
+    return dict(sorted(out.items()))
 
 
 def summarize(results):
@@ -50,6 +68,26 @@ def paired_compare(a, b, n_boot=10000, seed=0):
     b10 = sum(1 for x, y in zip(da, db) if x and not y)
     m = b01 + b10
     p = 1.0 if m == 0 else min(1.0, 2 * sum(math.comb(m, j) for j in range(min(b01, b10) + 1)) / 2 ** m)
-    return {"n_paired": n, "pass_a": sum(da) / n, "pass_b": sum(db) / n, "delta": sum(diffs) / n,
-            "delta_ci95": [boots[int(0.025 * n_boot)], boots[int(0.975 * n_boot) - 1]],
-            "fixed_by_b": b01, "broken_by_b": b10, "mcnemar_p": p}
+    out = {"n_paired": n, "pass_a": sum(da) / n, "pass_b": sum(db) / n, "delta": sum(diffs) / n,
+           "delta_ci95": [boots[int(0.025 * n_boot)], boots[int(0.975 * n_boot) - 1]],
+           "fixed_by_b": b01, "broken_by_b": b10, "mcnemar_p": p}
+    fam = {r["id"]: r.get("family") for r in a}
+    if all(fam.get(i) for i in ids):
+        out.update(family_cluster_bootstrap([(fam[i], d) for i, d in zip(ids, diffs)], n_boot, seed))
+    return out
+
+
+def family_cluster_bootstrap(fam_diffs, n_boot=10000, seed=0):
+    """Resample whole task families with replacement; delta = pooled mean of paired diffs."""
+    by = defaultdict(list)
+    for f, d in fam_diffs:
+        by[f].append(d)
+    groups = [(sum(v), len(v)) for v in by.values()]
+    rng, g = random.Random(seed), len(groups)
+    boots = []
+    for _ in range(n_boot):
+        s = [groups[rng.randrange(g)] for _ in range(g)]
+        boots.append(sum(x for x, _ in s) / sum(m for _, m in s))
+    boots.sort()
+    return {"n_families": g, "delta_ci95_family": [boots[int(0.025 * n_boot)], boots[int(0.975 * n_boot) - 1]],
+            "share_boot_delta_le_0_family": sum(b <= 0 for b in boots) / n_boot}

@@ -22,12 +22,19 @@ See [TB41_TRAINING_OBSERVATIONS.md](TB41_TRAINING_OBSERVATIONS.md) for observati
 | R7B baseline | command-r7b (7B) | 6.0% (3.2%--11.0%) | 150 |
 | R7B few-shot (k=3) | command-r7b + 3 demos | 17.3% (12.1%--24.2%) | 150 |
 | NMC baseline | north-mini-code-1.0 (30B MoE) | 66.7% (58.8%--73.7%) | 150 |
-| NMC on TB 4.1 | north-mini-code-1.0 / terminus-2 | 0% (0/7) | 7 |
+| NMC on TB 4.1 (exploratory) | north-mini-code-1.0 / terminus-2 | 0/7 | 7 |
 
-Format compliance is the bottleneck for small models. R7B wastes 81% of its actions on
-invalid JSON. NMC, which speaks the protocol natively, scores 67% on the same tasks. On
-real TB 4.1 tasks, NMC's format is correct; it fails because those tasks need 100+ turns
-and deep domain expertise.
+For R7B, getting a usable action out of the reply is the first bottleneck: on 81% of its turns
+the parser could not extract a `bash` or `finish` action. Three teacher demonstrations cut that
+to 55% and raised the pass rate from 6% to 17%, but the gain sits in two of nine task families.
+NMC scored 67% on the same tasks. That is a descriptive cross-model observation, not a
+controlled comparison: the two runs differ in model size, backend, time-budget accounting,
+token limit and serving stack (see [RESULTS.md](RESULTS.md#how-comparable-are-the-r7b-and-nmc-runs)).
+NMC's own failures are mostly schema drift (`"tool_name"` instead of `"tool"`, `"parameters"`
+instead of `"args"`), and only 5% of its replies follow the protocol strictly
+(see [RESULTS.md](RESULTS.md#nmc-action-breakdown)).
+An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2
+agent at 30 turns, solved none; it does not support general claims about NMC's TB 4.1 performance.
 
 ## What's being tested
 
@@ -40,13 +47,15 @@ Cohere's open model, small enough for a laptop, built for tool use.
 agentic coding model. Run through the Cohere API or OpenRouter (see `.env.example`);
 LoRA on a 30B MoE does not fit a single consumer GPU, so arm C stays on R7B.
 
-**Teacher:** Command A+ via Cohere's API (Apache-2.0 weights).
-Trajectories are kept only if the task's checker passes (rejection sampling).
+**Teacher:** Command A+ via Cohere's API. Its trajectories are subject to Cohere's API terms.
+Each train task gets 3 teacher rollouts; a trajectory is kept only if the task's checker passes
+(rejection sampling), and at most one is kept per task (the lowest-numbered successful sample,
+not the best one).
 
 | Arm | What changes | GPU? |
 |---|---|---|
 | A. Baseline | nothing | no |
-| B. Few-shot | 2 verified teacher trajectories in the prompt | no |
+| B. Few-shot | 3 verified teacher trajectories in the prompt (`--k 3`, one seeded draw) | no |
 | C. LoRA SFT | fine-tune on all verified teacher trajectories | one 24GB GPU |
 | D. (optional) Other data source | train on a different trajectory set, e.g. a vendor sample, at the **same size** as C | one 24GB GPU |
 
@@ -66,23 +75,42 @@ Trajectories are kept only if the task's checker passes (rejection sampling).
 
 **Seen** families appear in training; test uses fresh instances of them. **Unseen** families are
 test-only. The gap between the two is the most interesting number: a gain only on seen families
-means the model learned the templates, while a gain on unseen ones means it got better at terminal work.
+suggests the model learned the templates. A gain on unseen families is evidence of transfer to
+new task *templates*, not to new capabilities: the unseen families reuse skills the seen ones
+train (for example `rename_symbol` and `fix_bug` both edit code and keep tests passing), and with
+only 3 unseen families one family can carry the whole result.
 
 ### What keeps the result trustworthy
 - **The checkers are themselves tested.** The oracle (reference solutions) must pass 100%, and an
   agent that does nothing must pass 0%. `tests/test_pipeline.py` enforces both.
 - **No leakage.** Unseen families never appear in training, and test instances identical to a train instance
   are dropped (hash of instruction, files and setup). Hashes and the seed are saved in `data/tasks/manifest.json`.
+  This is exact-match dedup only: near-duplicates and structurally identical instances of a seen family
+  are expected, by design, and are not detected.
 - **Anti-gaming.** Tests must be unchanged, and scripts are run on inputs the agent never saw.
-- **Honest statistics.** Every result has a Wilson 95% CI, and comparisons are paired on the same
-  tasks with a bootstrap CI and an exact McNemar test. A gain whose CI includes 0 is reported as
-  "no clear difference". With 150 test tasks, expect to detect gains of about 10 points or more.
+- **Statistics, and their limits.** Every result has a Wilson 95% CI, and comparisons are paired on the same
+  tasks with a task-level bootstrap CI and an exact McNemar test. A gain whose CI includes 0 is reported as
+  "no clear difference". These treat the 150 tasks as independent, but they come from 9 templates, so
+  `05_compare.py` also prints a family-cluster bootstrap that resamples whole families. Neither captures
+  variance from the few-shot demo draw or the task-generation seed. No power analysis has been done:
+  the detectable effect depends on how many tasks flip between arms, not just on n.
 - **Behaviour metrics**, not just pass rate:
   - finish rate
   - out-of-budget rate (Terminal-Bench's main failure mode)
-  - invalid-action rate
-  - command-timeout rate
+  - action-parsing failure rate (see below)
+  - command-timeout rate and truncated-reply rate (reply cut off at `max_tokens`)
   - mean steps
+
+### How actions are parsed
+The system prompt asks for exactly one JSON object and nothing else. The parser (`parse_action` in
+`tprobe/agent.py`) is more permissive: it takes the first JSON object anywhere in the reply that has a
+`"tool"` key, ignores surrounding prose, code fences and any later objects, and does not validate
+the arguments (a `bash` action with no command runs an empty command). So the
+**action-parsing failure rate** counts replies from which no usable `bash`/`finish` action could be
+extracted. It is not a strict JSON-compliance rate; strict compliance would be lower.
+`classify_action` labels every reply (strict, code_fence, extra_text, multiple_objects, bad_args,
+no_json, invalid_json, missing_tool, unsupported_tool), and `scripts/06_action_failures.py`
+applies it to saved runs, including runs made before these labels were logged.
 
 ## Setup
 
@@ -114,7 +142,7 @@ python scripts/02_run_eval.py --client oracle --name oracle
 python scripts/02_run_eval.py --client STUDENT --name baseline
 
 # 4. Teacher trajectories on train tasks (try --limit 30 first to check yield and cost)
-python scripts/03_collect_teacher.py --samples 2
+python scripts/03_collect_teacher.py --samples 3   # 3 rollouts per task; the reported run had 900
 
 # 5. Arm B, few-shot with k=3 teacher demos (no GPU)
 python scripts/02_run_eval.py --client STUDENT --name fewshot3 --fewshot data/sft/sft.jsonl --k 3
@@ -130,6 +158,9 @@ python scripts/02_run_eval.py --client STUDENT --name lora
 # 7. Paired comparisons, overall and split into seen and unseen families
 python scripts/05_compare.py runs/baseline runs/fewshot3
 python scripts/05_compare.py runs/baseline runs/lora
+
+# 8. Break action-parsing failures into categories
+python scripts/06_action_failures.py runs/baseline runs/fewshot3
 ```
 
 A rented 24GB GPU (an A10, L4 or 4090) for a few hours is enough for step 6.
@@ -142,7 +173,7 @@ Each run writes:
   - edited the tests
   - looped
   - never finished
-  - bad JSON
+  - no usable action (see `06_action_failures.py` for the categories)
   - ran out of budget
 
   That table is the most useful thing to show.
@@ -156,8 +187,9 @@ or open dataset Y, is worth paying for or scaling. Report the unseen-family resu
 
 ## Connecting to the real benchmark
 
-We ran NMC against 7 real Terminal-Bench 4.1 tasks via Harbor v0.27.0 and the terminus-2
-reference agent. See [RESULTS.md](RESULTS.md) for the full writeup. To run your own:
+We ran an exploratory evaluation of NMC on 7 of the 66 Terminal-Bench 4.1 tasks via Harbor v0.27.0
+and its terminus-2 reference agent. terminus-2 owns the prompt and the action protocol, so those runs
+say little about NMC's own protocol compliance. See [RESULTS.md](RESULTS.md) for the writeup. To run your own:
 
 ```bash
 OPENAI_API_KEY=<key> OPENAI_BASE_URL=https://api.cohere.ai/compatibility/v1 \
@@ -175,7 +207,18 @@ Never train on TB 4.1 tasks.
   not as a predicted Terminal-Bench score.
 - **Narrow templates.** With 9 families, the unseen-family split is small. Add families in
   `tprobe/tasks.py` to strengthen it: each needs a generator, a checker and a reference solution.
-- **Teacher terms.** The teacher's terms of service apply to its trajectories, and Command R7B's license is non-commercial.
+- **Not a controlled model comparison.** R7B and NMC ran under different backends, time-budget rules,
+  token limits and serving stacks. Treat R7B vs NMC as descriptive.
+- **One demo draw, one run.** The few-shot arm used a single seeded draw of 3 demonstrations and one
+  temperature-0 run, on one generated task set. Variance across draws and task seeds is unmeasured.
+- **Trajectory quality is checked only by final state.** A kept trajectory passed the checker; its
+  efficiency, redundancy, robustness and whether it exploited a checker weakness are not scored, and the
+  first success per task is kept rather than the best one.
+- **Sandbox is isolated, not hardened.** Docker runs with no network and CPU, memory and process limits,
+  but as root, with default capabilities and a host-mounted work directory. Fine for these tasks; not
+  designed for hostile workloads.
+- **Teacher terms.** Generated tasks contain no licensed content, but the teacher trajectories are model
+  outputs and are subject to the teacher provider's terms. Command R7B's license is non-commercial.
 - **Backend status:** the local backend passes the full self-test. The Docker backend
   (`tprobe-sandbox` from `docker/Dockerfile`) passes the oracle at 100% on all 9 families.
   Experiments 1 (R7B) used `--backend local` on an ephemeral pod; Experiment 2 (NMC) used
