@@ -15,7 +15,14 @@ from _common import ROOT  # noqa: F401
 from tprobe.agent import ACCEPTED_NONSTRICT, FAILURE, classify_action
 
 for d in map(Path, sys.argv[1:]):
-    rows = [json.loads(l) for l in (d / "results.jsonl").read_text().splitlines() if l.strip()]
+    f = d / "results.jsonl"
+    if not f.is_file():
+        print(f"\n{d.name}: no results.jsonl (only trajectories can be classified; summary.json is not enough)")
+        continue
+    rows = [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not rows:
+        print(f"\n{d.name}: results.jsonl is empty")
+        continue
     c = Counter()
     examples = {}
     for r in rows:
