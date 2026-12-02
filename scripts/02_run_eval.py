@@ -2,7 +2,7 @@
 
   python scripts/02_run_eval.py --client oracle --name oracle              # validates checkers (must be 100%)
   python scripts/02_run_eval.py --client STUDENT --name baseline
-  python scripts/02_run_eval.py --client STUDENT --name fewshot2 --fewshot data/sft/sft.jsonl --k 2
+  python scripts/02_run_eval.py --client STUDENT --name fewshot3 --fewshot data/sft/sft.jsonl --k 3
 """
 import argparse
 import json
@@ -27,7 +27,7 @@ ap.add_argument("--max-steps", type=int, default=20)
 ap.add_argument("--cmd-timeout", type=int, default=30)
 ap.add_argument("--temperature", type=float, default=0.0)
 ap.add_argument("--fewshot", default="")
-ap.add_argument("--k", type=int, default=2)
+ap.add_argument("--k", type=int, default=3)  # the reported few-shot arm used k=3
 ap.add_argument("--workers", type=int, default=4)
 ap.add_argument("--seed", type=int, default=0)
 a = ap.parse_args()
@@ -39,7 +39,12 @@ tasks = read_jsonl(a.tasks)[: a.limit or None]
 client = OraclePolicy(tasks) if a.client == "oracle" else ChatClient.from_env(a.client, max_tokens=768)
 fewshot = None
 if a.fewshot:
-    fewshot = [r["messages"] for r in random.Random(a.seed).sample(read_jsonl(a.fewshot), a.k)]
+    demos = random.Random(a.seed).sample(read_jsonl(a.fewshot), a.k)
+    fewshot = [r["messages"] for r in demos]
+    # Record which demos were drawn: the draw depends on the line order of the sft file, so the seed alone
+    # does not identify them.
+    fewshot_ids = [(r.get("id"), r.get("family")) for r in demos]
+    print(f"few-shot demos: {fewshot_ids}", flush=True)
 
 
 out = ROOT / "runs" / a.name
@@ -84,6 +89,8 @@ def _write_summary(results):
     s = summarize(results)
     s["infra_errors"] = sum(1 for r in results if r.get("infra_error"))
     s["usage"], s["config"] = getattr(client, "usage", {}), vars(a)
+    if fewshot:
+        s["fewshot_demos"] = fewshot_ids
     dump(s, out / "summary.json")
 
 

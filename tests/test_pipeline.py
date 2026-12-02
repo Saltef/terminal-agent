@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tprobe.agent import parse_action, run_episode  # noqa: E402
+from tprobe.agent import classify_action, parse_action, run_episode  # noqa: E402
 from tprobe.grade import paired_compare, wilson  # noqa: E402
 from tprobe.sandbox import LocalSandbox  # noqa: E402
 from tprobe.tasks import read_jsonl  # noqa: E402
@@ -33,12 +33,28 @@ def test_units():
     assert parse_action('ok {"tool": "bash", "args": {"command": "ls"}}') == ("bash", {"command": "ls"})
     assert parse_action("```json\n{\"tool\":\"finish\",\"args\":{}}\n```")[0] == "finish"
     assert parse_action("nothing") is None
+    # the parser is permissive; classify_action reports how far each reply is from the stated protocol
+    assert classify_action('{"tool": "bash", "args": {"command": "ls"}}') == "strict"
+    assert classify_action('```json\n{"tool":"finish","args":{}}\n```') == "code_fence"
+    assert classify_action('Let me look.\n{"tool": "bash", "args": {"command": "ls"}}\nThen read it.') == "extra_text"
+    assert classify_action('{"tool": "bash", "args": {"command": "ls"}} {"tool": "finish", "args": {}}') == "multiple_objects"
+    assert classify_action('{"tool": "bash", "args": {}}') == "bad_args"
+    assert classify_action('{"tool": "bash", "args": "ls"}') == "bad_args"
+    assert classify_action("I will run ls") == "no_json"
+    assert classify_action('{"tool": "bash", "args": {"command": "ls"') == "invalid_json"
+    assert classify_action('{"command": "ls"}') == "missing_tool"
+    assert classify_action('{"tool": "python", "args": {}}') == "unsupported_tool"
     lo, hi = wilson(50, 100)
     assert 0.39 < lo < 0.41 and 0.59 < hi < 0.61
     a = [{"id": str(i), "passed": i < 30} for i in range(100)]
     b = [{"id": str(i), "passed": i < 50} for i in range(100)]
     r = paired_compare(a, b)
     assert abs(r["delta"] - 0.2) < 1e-9 and r["delta_ci95"][0] > 0 and r["mcnemar_p"] < 0.001
+    # family-cluster bootstrap: a gain confined to one of 3 families is not robust to resampling families
+    fa = [{"id": str(i), "family": "f%d" % (i % 3), "passed": False} for i in range(60)]
+    fb = [{"id": str(i), "family": "f%d" % (i % 3), "passed": i % 3 == 0} for i in range(60)]
+    r = paired_compare(fa, fb)
+    assert r["delta_ci95"][0] > 0 and r["n_families"] == 3 and r["delta_ci95_family"][0] == 0.0
 
 
 def test_end_to_end():

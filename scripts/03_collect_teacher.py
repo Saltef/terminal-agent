@@ -19,7 +19,7 @@ ap.add_argument("--tasks", default=str(ROOT / "data/tasks/train.jsonl"))
 ap.add_argument("--client", default="TEACHER")
 ap.add_argument("--backend", default="docker", choices=["docker", "local"])
 ap.add_argument("--image", default="tprobe-sandbox")
-ap.add_argument("--samples", type=int, default=2)
+ap.add_argument("--samples", type=int, default=3)  # the reported run used 3 (900 rollouts / 300 tasks)
 ap.add_argument("--temperature", type=float, default=0.7)
 ap.add_argument("--max-per-task", type=int, default=1)
 ap.add_argument("--max-steps", type=int, default=20)
@@ -80,7 +80,10 @@ def one(item):
 with ThreadPoolExecutor(a.workers) as ex:
     list(ex.map(one, jobs))
 
-# Post-process: apply max-per-task filtering on all rollouts.
+# Post-process: apply max-per-task filtering on all rollouts. Sort first so the kept trajectory is the
+# lowest-index successful sample, not whichever thread finished first (that order is not reproducible).
+# This keeps the FIRST success, not the best one: no efficiency or quality ranking is applied.
+done_rolls.sort(key=lambda r: (r["id"], r.get("_sample_idx", 0)))
 kept, per = [], {}
 for r in done_rolls:
     if r["passed"] and per.get(r["id"], 0) < a.max_per_task:
