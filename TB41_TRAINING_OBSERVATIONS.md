@@ -1,10 +1,10 @@
-# Improving Cohere's Terminal-Bench 4.1 Scores: Training Recommendations
+# Improving Cohere's Terminal-Bench 4.1 Scores: Observations for Training
 
 **To:** Cohere Modelling Team
 **From:** Terminal Agent Probe (independent evaluation)
 **Date:** December 2, 2026
 
-## Recommendation
+## Key observation
 
 North Mini Code 1.0 already has the agent-protocol fluency to work on Terminal-Bench 4.1 tasks. It fails because the tasks are harder than what the model can solve in 30 turns, not because it cannot speak the harness format. Improving TB 4.1 scores requires harder training data: successful long-horizon trajectories on domain-rich tasks, collected from your frontier models and used for supervised fine-tuning first, then reinforcement learning.
 
