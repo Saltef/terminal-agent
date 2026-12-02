@@ -3,8 +3,7 @@
 **Question:** does a small amount of *verifiable* terminal-task data make a small Cohere model a
 better terminal agent, and does the gain carry over to task types it never trained on?
 
-This is a laptop-to-one-GPU stand-in for **Terminal-Bench**, the benchmark where Command A+
-sits near the bottom (Vals Terminal-Bench 2.1: 17.6%, 74th of 75). It copies Terminal-Bench's
+This is a laptop-to-one-GPU stand-in for **Terminal-Bench**. It copies Terminal-Bench's
 structure: each task has an instruction, a starting directory, a sandboxed shell, a step and time
 budget, and an automatic check of the final state. The tasks are procedurally generated, so you
 can make as many as you need, and none come from Terminal-Bench itself, so there's nothing to
@@ -13,22 +12,36 @@ contaminate.
 The question it answers is the one a data team needs answered before buying or building
 data: **is this kind of data worth scaling, and does it generalise?**
 
+## Results
+
+See [RESULTS.md](RESULTS.md) for full data, per-family breakdowns, and reproducing instructions.
+See [TB41_TRAINING_OBSERVATIONS.md](TB41_TRAINING_OBSERVATIONS.md) for observations directed at Cohere's modelling team.
+
+| Experiment | Model | Pass rate (95% CI) | n |
+|---|---|---|---|
+| R7B baseline | command-r7b (7B) | 6.0% (3.2%--11.0%) | 150 |
+| R7B few-shot (k=3) | command-r7b + 3 demos | 17.3% (12.1%--24.2%) | 150 |
+| NMC baseline | north-mini-code-1.0 (30B MoE) | 66.7% (58.8%--73.7%) | 150 |
+| NMC on TB 4.1 | north-mini-code-1.0 / terminus-2 | 0% (0/7) | 7 |
+
+Format compliance is the bottleneck for small models. R7B wastes 81% of its actions on
+invalid JSON. NMC, which speaks the protocol natively, scores 67% on the same tasks. On
+real TB 4.1 tasks, NMC's format is correct; it fails because those tasks need 100+ turns
+and deep domain expertise.
+
 ## What's being tested
 
-**Second student: Cohere North Mini Code 1.0** (Jun 2026; 30B MoE, 3B active; Apache 2.0). This is Cohere's
-agentic coding model, trained for the OpenCode harness. Run arms A and B against it through the Cohere API or
-OpenRouter (see `.env.example`); LoRA on a 30B MoE does not fit a single consumer GPU, so arm C stays on R7B.
-Artificial Analysis reports it near 0% on Terminal-Bench 4.1 with mini-swe-agent; this probe's plain JSON-action
-harness is a cheap way to test whether harness format is part of that gap.
+**Student 1: Cohere Command R7B** (`CohereLabs/c4ai-command-r7b-12-2024`; Ollama `command-r7b`).
+Cohere's open model, small enough for a laptop, built for tool use.
+- License: CC-BY-NC 4.0 (personal research only). Hugging Face weights are gated.
+- Controls of similar size: swap `STUDENT_MODEL` to Qwen2.5-Coder-7B or Qwen3-8B (Apache 2.0).
 
-**Student: Cohere Command R7B** (`CohereLabs/c4ai-command-r7b-12-2024`; Ollama `command-r7b`).
-It is Cohere's own open model, small enough for a laptop, and built for tool use.
-- License: CC-BY-NC 4.0, which is fine for personal research but not for commercial use. The Hugging Face weights are gated.
-- Controls of similar size: swap `STUDENT_MODEL` to Qwen2.5-Coder-7B or Qwen3-8B (Apache 2.0)
-  to see whether the effect is specific to Cohere's model.
+**Student 2: Cohere North Mini Code 1.0** (30B MoE, 3B active; Apache 2.0). Cohere's
+agentic coding model. Run through the Cohere API or OpenRouter (see `.env.example`);
+LoRA on a 30B MoE does not fit a single consumer GPU, so arm C stays on R7B.
 
-**Teacher:** a stronger model, for example Command A / A+ via Cohere's API (Apache-2.0 weights).
-Its trajectories are kept only if the task's checker passes (rejection sampling).
+**Teacher:** Command A+ via Cohere's API (Apache-2.0 weights).
+Trajectories are kept only if the task's checker passes (rejection sampling).
 
 | Arm | What changes | GPU? |
 |---|---|---|
@@ -103,8 +116,8 @@ python scripts/02_run_eval.py --client STUDENT --name baseline
 # 4. Teacher trajectories on train tasks (try --limit 30 first to check yield and cost)
 python scripts/03_collect_teacher.py --samples 2
 
-# 5. Arm B, few-shot (no GPU)
-python scripts/02_run_eval.py --client STUDENT --name fewshot2 --fewshot data/sft/sft.jsonl --k 2
+# 5. Arm B, few-shot with k=3 teacher demos (no GPU)
+python scripts/02_run_eval.py --client STUDENT --name fewshot3 --fewshot data/sft/sft.jsonl --k 3
 
 # 6. Arm C, LoRA (GPU box)
 pip install -r requirements-train.txt
@@ -115,7 +128,7 @@ python scripts/02_run_eval.py --client STUDENT --name lora
 #    for a fair comparison, re-run the baseline through vLLM too (STUDENT_MODEL = base model id)
 
 # 7. Paired comparisons, overall and split into seen and unseen families
-python scripts/05_compare.py runs/baseline runs/fewshot2
+python scripts/05_compare.py runs/baseline runs/fewshot3
 python scripts/05_compare.py runs/baseline runs/lora
 ```
 
@@ -141,13 +154,20 @@ dropped in as arm D. Train on it at the **same number of examples** as arm C and
 against the baseline on the same test set. This is a direct way to ask whether vendor X's data,
 or open dataset Y, is worth paying for or scaling. Report the unseen-family result as the headline.
 
-## Connecting to the real benchmark (optional)
+## Connecting to the real benchmark
 
-After the probe, run the baseline and LoRA student on the public Terminal-Bench tasks with
-the official harness, as an evaluation only. Never train on those tasks, and keep the benchmark's canary
-string in your decontamination blocklist. Check tbench.ai for the current harness and
-instructions; versions 2.x, 3.0 and 4.0 are not interchangeable. Expect small absolute numbers
-from a 7B model; what matters is the direction of change and its CI.
+We ran NMC against 7 real Terminal-Bench 4.1 tasks via Harbor v0.27.0 and the terminus-2
+reference agent. See [RESULTS.md](RESULTS.md) for the full writeup. To run your own:
+
+```bash
+OPENAI_API_KEY=<key> OPENAI_BASE_URL=https://api.cohere.ai/compatibility/v1 \
+harbor run --repo "harbor-framework/terminal-bench@v4.1.0" \
+    -a terminus-2 -m openai/north-mini-code-1.0 -n 1 -l 10 \
+    --ak max_turns=30 --ak temperature=0 \
+    --ak 'model_info={"max_tokens":16384,"max_input_tokens":128000,"max_output_tokens":16384}'
+```
+
+Never train on TB 4.1 tasks.
 
 ## Limitations
 - **Easier than Terminal-Bench.** The tasks are short and single-container; the real benchmark has long-horizon,
@@ -156,11 +176,10 @@ from a 7B model; what matters is the direction of change and its CI.
 - **Narrow templates.** With 9 families, the unseen-family split is small. Add families in
   `tprobe/tasks.py` to strengthen it: each needs a generator, a checker and a reference solution.
 - **Teacher terms.** The teacher's terms of service apply to its trajectories, and Command R7B's license is non-commercial.
-- **Tested so far:** the local backend passes the full self-test. The Docker backend passed the
-  oracle on 7 of 9 families using a plain python:3.12-slim image; the command timeouts and the
-  no-network setting were also confirmed. git_find and json_filter need the git and jq from
-  `docker/Dockerfile`, which I couldn't build in my environment. After building the image, run the oracle once
-  (step 2) and confirm 100%.
+- **Backend status:** the local backend passes the full self-test. The Docker backend
+  (`tprobe-sandbox` from `docker/Dockerfile`) passes the oracle at 100% on all 9 families.
+  Experiments 1 (R7B) used `--backend local` on an ephemeral pod; Experiment 2 (NMC) used
+  `--backend docker`.
 
 ## Layout
 ```
@@ -173,4 +192,6 @@ scripts/01..05     pipeline steps
 docker/Dockerfile  sandbox image
 tests/             offline self-test
 DATA_CARD.md       datasheet for generated tasks and trajectories
+RESULTS.md         full experiment results, per-family breakdowns, methodology
+TB41_TRAINING_OBSERVATIONS.md  observations for Cohere's modelling team
 ```
