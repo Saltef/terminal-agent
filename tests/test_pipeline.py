@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from tprobe.agent import classify_action, parse_action, run_episode  # noqa: E402
 from tprobe.grade import paired_compare, wilson  # noqa: E402
 from tprobe.sandbox import LocalSandbox  # noqa: E402
-from tprobe.tasks import read_jsonl  # noqa: E402
+from tprobe.tasks import SEEN, check, generate, prepare, read_jsonl  # noqa: E402
 
 
 class Null:
@@ -55,6 +55,30 @@ def test_units():
     fb = [{"id": str(i), "family": "f%d" % (i % 3), "passed": i % 3 == 0} for i in range(60)]
     r = paired_compare(fa, fb)
     assert r["delta_ci95"][0] > 0 and r["n_families"] == 3 and r["delta_ci95_family"][0] == 0.0
+    # paired comparison refuses mismatched or duplicated task ids unless partial is explicit
+    for bad in (fb[:-1], fb + fb[:1]):
+        try:
+            paired_compare(fa, bad)
+            raise AssertionError("mismatched ids accepted")
+        except ValueError:
+            pass
+    assert paired_compare(fa, fb[:-1], allow_partial=True)["excluded_only_a"] == 1
+
+
+def test_script_checker_requires_clean_exit():
+    t = next(t for t in generate(SEEN, 12, 0, "x") if t["check"]["kind"] == "script_output")
+    for suffix, want in (("", True), ("; exit 1", False)):
+        sb = LocalSandbox().start()
+        try:
+            gold = prepare(t, sb)
+            for cmd in t["solution"]:
+                sb.run(cmd)
+            if suffix:
+                script = t["check"]["script"]
+                sb.write_files({script: sb.read(script).rstrip("\n") + suffix + "\n"})
+            assert check(t, sb, gold)[0] is want, (suffix, check(t, sb, gold))
+        finally:
+            sb.close()
 
 
 def test_end_to_end():
@@ -83,5 +107,6 @@ def test_end_to_end():
 
 if __name__ == "__main__":
     test_units()
+    test_script_checker_requires_clean_exit()
     test_end_to_end()
     print("all tests passed")

@@ -89,7 +89,8 @@ only 3 unseen families one family can carry the whole result.
   are expected, by design, and are not detected.
 - **Anti-gaming.** Tests must be unchanged, and scripts are run on inputs the agent never saw.
 - **Statistics, and their limits.** Every result has a Wilson 95% CI, and comparisons are paired on the same
-  tasks with a task-level bootstrap CI and an exact McNemar test. A gain whose CI includes 0 is reported as
+  tasks with a task-level bootstrap CI and an exact McNemar test. `05_compare.py` refuses runs with duplicate task ids or different task sets
+  unless `--allow-partial` is given, and then reports how many tasks were left out. A gain whose CI includes 0 is reported as
   "no clear difference". These treat the 150 tasks as independent, but they come from 9 templates, so
   `05_compare.py` also prints a family-cluster bootstrap that resamples whole families. Neither captures
   variance from the few-shot demo draw or the task-generation seed. No power analysis has been done:

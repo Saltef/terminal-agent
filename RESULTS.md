@@ -214,6 +214,7 @@ For NMC, action parsing was much less of a problem on the synthetic tasks (19%).
 - Train tasks use only seen families; `scripts/03_collect_teacher.py` asserts no leakage.
 - Wilson 95% CIs for pass rates; task-level paired bootstrap + exact McNemar for comparisons (`scripts/05_compare.py`). These assume independent tasks; the family-cluster bootstrap above shows how much changes when families are the unit. No power analysis was done.
 - Temperature 0 for all eval arms.
+- Checker change after these runs: the `write_script` checker now also requires the script to exit 0 without timing out (before, matching output was enough). The reported write_script numbers (R7B 0%/0%, NMC 53.3%) used the older checker. Only a script that printed the exact expected output and then exited non-zero could be affected, which could lower NMC's write_script count but not raise any number. This cannot be rechecked without rerunning, because final sandbox states were not kept.
 - Experiment 2 onward: time budget counts command execution only, not model inference.
 
 ## Reproducing
