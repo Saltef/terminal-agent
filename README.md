@@ -34,13 +34,13 @@ NMC's own failures are mostly schema drift (`"tool_name"` instead of `"tool"`, `
 instead of `"args"`), and only 5% of its replies follow the protocol strictly
 (see [RESULTS.md](RESULTS.md#nmc-action-breakdown)).
 An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2
-agent at 30 turns, solved none; it does not support general claims about NMC's TB 4.1 performance.
+agent with a 15- or 30-turn cap, solved none; it does not support general claims about NMC's TB 4.1 performance.
 
 ## What's being tested
 
 **Student 1: Cohere Command R7B** (`CohereLabs/c4ai-command-r7b-12-2024`; Ollama `command-r7b`).
 Cohere's open model, small enough for a laptop, built for tool use.
-- License: CC-BY-NC 4.0 (personal research only). Hugging Face weights are gated.
+- License: CC-BY-NC 4.0 plus Cohere's acceptable use policy: non-commercial use only. Hugging Face weights are gated.
 - Controls of similar size: swap `STUDENT_MODEL` to Qwen2.5-Coder-7B or Qwen3-8B (Apache 2.0).
 
 **Student 2: Cohere North Mini Code 1.0** (30B MoE, 3B active; Apache 2.0). Cohere's

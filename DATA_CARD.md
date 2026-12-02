@@ -5,7 +5,8 @@ improves a small model, and whether the gain transfers to unseen task types. It 
 
 **Composition.**
 - `data/tasks/train.jsonl`: 300 tasks from 6 seen families.
-- `data/tasks/test.jsonl`: about 150 tasks, about 90 from seen families and 60 from 3 unseen families.
+- `data/tasks/test.jsonl`: 150 tasks, 90 from the 6 seen families (15 each) and 60 from 3 unseen families (20 each).
+  Dedup against train removed none in the reported build; it can remove a few with other seeds.
 - Each task holds an instruction, starting files, setup commands, a checker spec and a reference solution.
 - `data/sft/sft.jsonl`: teacher trajectories (Command A+ via Cohere's API, 3 rollouts per train task at
   temperature 0.7) that passed the checker; at most one per task. The reported run kept 279 trajectories.
@@ -30,6 +31,7 @@ sample per task is kept, not the best one.
   exact duplicates only; near-duplicates within a seen family are expected and not detected.
 
 **Known limitations.** Short, single-container tasks; 9 families; and template regularity that a model can learn.
+Only the NMC evaluation trajectories were retained; the R7B runs kept summaries only (see RESULTS.md).
 
 **Licensing.** These are different things and should be treated separately.
 - Generator code and generated tasks: written for this project, no third-party content.
