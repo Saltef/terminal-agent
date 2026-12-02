@@ -10,7 +10,7 @@ We tested two Cohere models on 150 procedurally generated terminal tasks (9 fami
 
 An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2 agent with a 30-turn cap, solved none. Every recorded task hit the turn cap.
 
-**About the "action-parsing failure" column.** It was reported in earlier versions as "invalid actions" or "unparseable JSON". The parser is permissive: it accepts the first JSON object with a `"tool"` key anywhere in the reply, including one wrapped in prose or code fences, and does not validate arguments. The column is the share of replies from which no usable `bash`/`finish` action could be extracted. It is not a strict JSON-compliance rate; a strict failure rate would be at least as high. The breakdown by cause (no JSON, malformed or truncated JSON, missing `tool` key, unsupported tool) and the share of accepted-but-non-strict replies need `scripts/06_action_failures.py` run on the saved `runs/`; those numbers are not in this document yet.
+**About the "action-parsing failure" column.** It was reported in earlier versions as "invalid actions" or "unparseable JSON". The parser is permissive: it accepts the first JSON object with a `"tool"` key anywhere in the reply, including one wrapped in prose or code fences, and does not validate arguments. The column is the share of replies from which no usable `bash`/`finish` action could be extracted. It is not a strict JSON-compliance rate; a strict failure rate would be at least as high. For NMC the breakdown by cause is below ([NMC action breakdown](#nmc-action-breakdown)). The R7B trajectories were not kept when the pod was destroyed (only summaries survive), so R7B cannot be broken down.
 
 | Experiment | Model | Pass rate (95% CI) | n | Action-parsing failures (share of turns) |
 |---|---|---|---|---|
@@ -140,11 +140,29 @@ The strongest families (organize_files 95%, log_errors 93%, git_find 87%) involv
 | Model time (total) | -- | 5,022 s |
 | Command time (total) | -- | 210 s |
 
-Action-parsing failures were 19% for NMC against 81% for R7B (under the different conditions above). NMC spends more of its step budget on commands. From the failures we read, they look like task difficulty: wrong fix logic, missing output formatting. These were not systematically tagged. Model inference dominated wall time at a 24:1 ratio over command execution.
+Action-parsing failures were 19% for NMC against 81% for R7B (under the different conditions above). NMC spends more of its step budget on commands, though see the breakdown below: about a third of its turns still did nothing. From the failures we read, they look like task difficulty: wrong fix logic, missing output formatting. These were not systematically tagged. Model inference dominated wall time at a 24:1 ratio over command execution.
 
 ### NMC failure patterns
 
-The 50 failures (33%) cluster in two patterns. Most ran all 20 steps, understanding the goal but producing the wrong solution. The hardest families were csv_totals (27% pass, requires precise awk/pandas work) and fix_bug (20% pass, requires code logic fixes). The cause of the residual 19% parsing-failure rate is not established. An earlier version of this file blamed reasoning text before the JSON action, but the parser accepts prose before the action, so that cannot be the cause on its own. Likely candidates are replies cut off at the token limit (unclosed JSON) or replies with reasoning and no action at all. `scripts/06_action_failures.py` on `runs/nmc_baseline` will answer this.
+The 50 failures (33%) cluster in two patterns. Most ran all 20 steps, understanding the goal but producing the wrong solution. The hardest families were csv_totals (27% pass, requires precise awk/pandas work) and fix_bug (20% pass, requires code logic fixes). ### NMC action breakdown
+
+`scripts/06_action_failures.py runs/nmc_baseline` labels all 2,062 NMC replies across 150 episodes. The three failure categories add up to the 19.3% in the summary, which cross-checks the classifier against the logged metric.
+
+| Reply type | Executed? | Count | Share |
+|---|---|---|---|
+| strict: exactly one valid action, nothing else | yes | 104 | 5.0% |
+| extra_text: valid action plus other text (often a stray trailing `}`) | yes | 1,136 | 55.1% |
+| multiple_objects: more than one action object | first one only | 121 | 5.9% |
+| bad_args: `tool: bash` without a usable command (e.g. `"parameters"` instead of `"args"`) | yes, as an **empty command** | 303 | 14.7% |
+| missing_tool: JSON with no `tool` key (e.g. `"tool_name": "bash"`) | no (parse failure) | 235 | 11.4% |
+| no_json: prose only, no JSON | no (parse failure) | 127 | 6.2% |
+| invalid_json: prose plus JSON that does not decode | no (parse failure) | 36 | 1.7% |
+
+What this shows:
+- **The 19% is mostly schema drift, not reasoning leakage.** The largest failure type is valid JSON with the wrong key names (`tool_name`, `tool_id`). An earlier version of this file blamed reasoning text before the JSON being rejected by a strict parser. That was wrong: the parser accepts surrounding text.
+- **Another 14.7% of turns were silently wasted.** `bash` actions with the arguments under the wrong key were accepted and ran an empty command. They count as valid in the 19% metric. Together, about 34% of NMC's turns did nothing.
+- **Only 5% of replies follow the stated protocol strictly.** A strict parser would have failed most of NMC's turns. The pass rate therefore depends heavily on how lenient the harness is, which is one reason harness choice moves agent benchmark scores.
+- Truncation was not logged in this run. Some `no_json` and `invalid_json` replies look like reasoning cut off before the action.
 
 ---
 

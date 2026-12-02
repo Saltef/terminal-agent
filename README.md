@@ -30,6 +30,9 @@ to 55% and raised the pass rate from 6% to 17%, but the gain sits in two of nine
 NMC scored 67% on the same tasks. That is a descriptive cross-model observation, not a
 controlled comparison: the two runs differ in model size, backend, time-budget accounting,
 token limit and serving stack (see [RESULTS.md](RESULTS.md#how-comparable-are-the-r7b-and-nmc-runs)).
+NMC's own failures are mostly schema drift (`"tool_name"` instead of `"tool"`, `"parameters"`
+instead of `"args"`), and only 5% of its replies follow the protocol strictly
+(see [RESULTS.md](RESULTS.md#nmc-action-breakdown)).
 An exploratory run of NMC on 7 of the 66 Terminal-Bench 4.1 tasks, through Harbor's terminus-2
 agent at 30 turns, solved none; it does not support general claims about NMC's TB 4.1 performance.
 
